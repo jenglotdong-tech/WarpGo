@@ -239,3 +239,49 @@ func keyHex(b64 string) (string, error) {
 }
 
 func closeFd(fd int) { _ = os.NewFile(uintptr(fd), "tun").Close() }
+
+// SocketV4 mengembalikan file descriptor socket IPv4 WireGuard.
+func SocketV4() int32 {
+    sessMu.Lock()
+    s := sess
+    sessMu.Unlock()
+
+    if s == nil || s.wg == nil {
+        return -1
+    }
+
+    bind, ok := s.wg.Bind().(conn.PeekLookAtSocketFd)
+    if !ok {
+        return -1
+    }
+
+    fd, err := bind.PeekLookAtSocketFd4()
+    if err != nil {
+        return -1
+    }
+
+    return int32(fd)
+}
+
+// SocketV6 mengembalikan file descriptor socket IPv6 WireGuard.
+func SocketV6() int32 {
+    sessMu.Lock()
+    s := sess
+    sessMu.Unlock()
+
+    if s == nil || s.wg == nil {
+        return -1
+    }
+
+    bind, ok := s.wg.Bind().(conn.PeekLookAtSocketFd)
+    if !ok {
+        return -1
+    }
+
+    fd, err := bind.PeekLookAtSocketFd6()
+    if err != nil {
+        return -1
+    }
+
+    return int32(fd)
+}
