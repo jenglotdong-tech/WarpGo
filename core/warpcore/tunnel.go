@@ -25,6 +25,7 @@ type session struct {
 	wg      *device.Device     // WireGuard sessions
 	cancel  context.CancelFunc // MASQUE sessions
 	started time.Time
+	pendingConfig string
 }
 
 var (
