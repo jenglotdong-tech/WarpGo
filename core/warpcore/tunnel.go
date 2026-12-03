@@ -33,6 +33,103 @@ var (
 	sess   *session
 )
 
+
+// PrepareWireGuard menyiapkan socket WireGuard tanpa memulai handshake.
+func PrepareWireGuard(fd int, accountJSON string, port int) error {
+	acct, err := parseWg(accountJSON)
+	if err != nil {
+		closeFd(fd)
+		return err
+	}
+
+	t, err := newFdTun(fd)
+	if err != nil {
+		closeFd(fd)
+		return err
+	}
+
+	priv, err := keyHex(acct.PrivateKey)
+	if err != nil {
+		_ = t.Close()
+		return err
+	}
+
+	logger := &device.Logger{
+		Verbosef: func(format string, args ...any) {
+			log.Printf("wg prepare: "+format, args...)
+		},
+		Errorf: func(format string, args ...any) {
+			log.Printf("wg prepare error: "+format, args...)
+		},
+	}
+
+	dev := device.NewDevice(t, conn.NewDefaultBind(), logger)
+
+	// Pasang private key saja. Belum ada peer atau handshake.
+	if err := dev.IpcSet("private_key=" + priv + "\n"); err != nil {
+		dev.Close()
+		return err
+	}
+
+	// Membuka socket WireGuard.
+	if err := dev.Up(); err != nil {
+		dev.Close()
+		return err
+	}
+
+	peer, err := keyHex(wgPeerKey)
+	if err != nil {
+		dev.Close()
+		return err
+	}
+
+	endpoint := wgEndpoint(port)
+
+	config := "public_key=" + peer + "\n" +
+		"endpoint=" + endpoint + "\n" +
+		"persistent_keepalive_interval=25\n" +
+		"replace_allowed_ips=true\n" +
+		"allowed_ip=0.0.0.0/0\n" +
+		"allowed_ip=::/0\n"
+
+	install(&session{
+		mode:          fmt.Sprintf("wireguard-%d", port),
+		tun:           t,
+		wg:            dev,
+		started:       time.Now(),
+		pendingConfig: config,
+	})
+
+	return nil
+}
+
+// FinishWireGuard memasang peer setelah socket diproteksi Android.
+func FinishWireGuard() error {
+	sessMu.Lock()
+	s := sess
+
+	if s == nil || s.wg == nil {
+		sessMu.Unlock()
+		return fmt.Errorf("WireGuard belum disiapkan")
+	}
+
+	config := s.pendingConfig
+	s.pendingConfig = ""
+	sessMu.Unlock()
+
+	if config == "" {
+		return fmt.Errorf("konfigurasi WireGuard kosong")
+	}
+
+	if err := s.wg.IpcSet(config); err != nil {
+		Stop()
+		return err
+	}
+
+	log.Printf("WireGuard peer activated")
+	return nil
+}
+
 // StartWireGuard runs a WireGuard tunnel on the VpnService fd (Go takes
 // ownership of fd and closes it on Stop).
 func StartWireGuard(fd int, accountJSON string, port int) error {
