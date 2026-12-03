@@ -55,11 +55,30 @@ class WarpVpnService : VpnService() {
             val pfd = builder.establish()
                 ?: throw IllegalStateException("VPN permission is missing. Tap Connect again.")
             val fd = pfd.detachFd().toLong() // the Go core owns and closes it from here
-            if (mode.isMasque) {
-                Warpcore.startMasque(fd, account, mode.http2)
-            } else {
-                Warpcore.startWireGuard(fd, account, mode.wgPort.toLong())
-            }
+            
+if (mode.isMasque) {
+    Warpcore.startMasque(fd, account, mode.http2)
+} else {
+    // Siapkan WireGuard tanpa memasang peer.
+    Warpcore.prepareWireGuard(fd, account, mode.wgPort.toLong())
+
+    // Ambil socket WireGuard.
+    val socket4 = Warpcore.socketV4()
+    val socket6 = Warpcore.socketV6()
+
+    // Proteksi socket agar tidak masuk kembali ke VPN.
+    if (socket4 < 0 || !protect(socket4)) {
+        throw IllegalStateException("Proteksi socket IPv4 gagal")
+    }
+
+    if (socket6 >= 0 && !protect(socket6)) {
+        throw IllegalStateException("Proteksi socket IPv6 gagal")
+    }
+
+    // Aktifkan peer setelah socket diproteksi.
+    Warpcore.finishWireGuard()
+}
+
         } catch (e: Exception) {
             WarpManager.lastError = e.message ?: e.toString()
             Warpcore.stop()
